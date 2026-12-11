@@ -5,7 +5,7 @@ namePrefix: bluegreen-
 images:
 - name: app-argo-rollouts
   newName: localhost/app-argo-rollouts
-  newTag: v2.0.0
+  newTag: v2.0.1
 resources:
 - ../../app-argo-rollouts.yaml
 - ./bluegreen-service-preview.yaml

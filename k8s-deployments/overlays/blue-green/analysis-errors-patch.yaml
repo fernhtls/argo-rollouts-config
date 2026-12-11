@@ -6,6 +6,7 @@ spec :
   metrics:
   - name: app_http_requests_total
     interval: 1m
+    initialDelay: 1m # As I don't have a constant flow, and there are some failures in between, better have a delay
     successCondition: len(result) == 0 || result[0] == 0
     provider:
       prometheus:

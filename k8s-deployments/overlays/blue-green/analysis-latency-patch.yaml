@@ -5,6 +5,7 @@ spec:
   metrics:
   - name: app_request_duration_seconds_bucket
     interval: 1m
+    initialDelay: 1m # As I don't have a constant flow, and there are some failures in between, better have a delay
     # NOTE: prometheus queries return results in the form of a vector.
     # So it is common to access the index 0 of the returned array to obtain the value
     successCondition: len(result) > 0 && result[0] >= 0.95
