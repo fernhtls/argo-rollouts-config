@@ -9,13 +9,15 @@ import (
 	"encoding/json"
 	"log"
 	// TODO: v2.0.1 - comment as no mrand for generating the response
-	// "math/rand"
+	"math/rand"
 	"net/http"
 
 	// TODO: v2.0.0 - uncomment for sleep
 	// "time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/go-playground/validator/v10"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
@@ -37,20 +39,20 @@ type ServerCofing struct {
 
 // Metadata : metadata used for our request and response
 type Metadata struct {
-	Version string `json:"version"`
-	Caller  string `json:"caller"`
+	Version string `json:"version" validate:"required"`
+	Caller  string `json:"caller" validate:"required"`
 }
 
 // PredictRequest : struct for our request
 type PredictRequest struct {
-	Metadata Metadata  `json:"metadata"`
-	Inputs   []float64 `json:"inputs"`
+	Metadata Metadata  `json:"metadata" validate:"required"`
+	Inputs   []float64 `json:"inputs" validate:"required"`
 }
 
 // PredictResponse : struct for the reponse
 type PredictResponse struct {
-	Metadata Metadata  `json:"metadata"`
-	Results  []float64 `json:"results"`
+	Metadata Metadata  `json:"metadata" validate:"required"`
+	Results  []float64 `json:"results" validate:"required"`
 }
 
 // vars for our metrics / counter and duration
@@ -91,8 +93,7 @@ func instrumentHandler(endpoint string, rolloutHash string, handler http.Handler
 		defer timer.ObserveDuration()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK} // default if WriteHeader is never called
 		handler(rec, r)
-		requestCounter.WithLabelValues(r.Method, endpoint, strconv.Itoa(rec.status), rolloutHash).Inc()
-		handler(w, r)
+		requestCounter.WithLabelValues(r.Method, endpoint, strconv.Itoa(http.StatusOK), rolloutHash).Inc()
 	}
 }
 
@@ -107,14 +108,18 @@ func predict(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "invalid body", http.StatusBadRequest)
 		return
 	}
+	validate := validator.New()
+	if err := validate.Struct(pr); err != nil {
+		http.Error(w, fmt.Sprintf("invalid request body: %s", err), http.StatusBadRequest)
+	}
 	defer req.Body.Close()
 	log.Printf("got request as : %v\n", pr)
 	w.Header().Set("Content-type", "application/json")
 	results := make([]float64, len(pr.Inputs))
 	for i, v := range pr.Inputs {
-		// results[i] = v * float64(rand.Intn(5))
-		// TODO: v2.0.1 - Ucomment to set our version v2.0.1
-		results[i] = v * float64(2)
+		results[i] = v * float64(rand.Intn(5))
+		// TODO: v2.0.1 - Ucomment to set our version v2.0.1 and comment the line above
+		// results[i] = v * float64(2)
 	}
 	// TODO: v2.0.0 - adding the sleep here for requests to take longer
 	// time.Sleep(time.Second*time.Duration(rand.Intn(2)))
@@ -122,8 +127,9 @@ func predict(w http.ResponseWriter, req *http.Request) {
 		Metadata: pr.Metadata,
 		Results:  results,
 	}
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(prs)
+	if err := json.NewEncoder(w).Encode(prs); err != nil {
+		http.Error(w, fmt.Sprintf("error on encoding response: %s", err), http.StatusInternalServerError)
+	}
 }
 
 var rolloutHash string

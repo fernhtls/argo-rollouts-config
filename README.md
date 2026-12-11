@@ -81,8 +81,8 @@ podman --connection <remote-host> build . -t app-argo-rollouts:v1.0.0
 
 For the version `v2.0.0` we will be randomly waiting / pausing for a few seconds on requests:
 
-1. Ucomment [line 16](./app/main.go#16), it's the import for the `time` go package.
-2. And uncomment [line 120](./app/main.go#120), to add the `time.Sleep` call.
+1. Uncomment [line 16](./app/main.go#16), it's the import for the `time` go package.
+2. And uncomment [line 125](./app/main.go#125), to add the `time.Sleep` call.
 
 Now build a second version of the image for our new deployment:
 
@@ -96,8 +96,8 @@ This is mainly to just get a bit more time on returning the responses and to gar
 
 There are several ways to make the image available to your `minikube` instance (on podman running as another container and it can't reach the registry), but on my simple setup I would rather just share the image by `saving` a tar file and then `loading` into minikube:
 
-1. Comment both lines for the `v2.0.0` above, again [line 16](./app/main.go#15) and [line 120](./app/main.go#120).
-2. Now comment the `mrand` we call for generating the reponse at [line 12](./app/main.go#12) and [line 115](./app/main.go#115), and uncomment [line 117](./app/main.go#117).
+1. Comment lines for the `v2.0.0` above: [line 16](./app/main.go#15) and [line 125](./app/main.go#125).
+2. Now uncomment [line 117](./app/main.go#117) and comment [line 120](./app/main.go#120) and the `rand` import at [line](./app/main.go#12) - this changes how we generate the response and now all is not multiplied by random.
 
 Again build the new image:
 
