@@ -1,0 +1,36 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: argo-rollouts-deployment
+spec:
+  replicas: 2 
+  strategy:
+    blueGreen:
+      activeService: bluegreen-argo-rollouts-deployment-http
+      previewService: bluegreen-argo-rollouts-deployment-http-preview
+      autoPromotionEnabled: true 
+      scaleDownDelaySeconds: 30
+      prePromotionAnalysis:
+        templates:
+          - templateName: bluegreen-latency
+          - templateName: bluegreen-errors-new-rollout
+        args:
+          - name: app-name
+            value: argo-rollouts-deployment
+          - name: predict-endpoint
+            value: predict
+          - name: canary-hash
+            valueFrom:
+              podTemplateHashValue: Latest
+      postPromotionAnalysis:
+        templates:
+          - templateName: bluegreen-latency
+          - templateName: bluegreen-errors-new-rollout
+        args:
+          - name: app-name
+            value: argo-rollouts-deployment
+          - name: predict-endpoint
+            value: predict
+          - name: canary-hash
+            valueFrom:
+              podTemplateHashValue: Latest

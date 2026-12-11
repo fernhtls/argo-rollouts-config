@@ -1,13 +1,19 @@
-namespace: app-argo-rollouts
+namespace: canary-app-argo-rollouts
 namePrefix: canary-
 images:
 - name: app-argo-rollouts
   newName: localhost/app-argo-rollouts
-  newTag: v1.0.0
+  newTag: v2.0.0
 resources:
 - ../../app-argo-rollouts.yaml
 patches:
-- path: strategy-patch.yaml
+- patch: |-
+    - op: replace
+      path: /metadata/name
+      value: canary-app-argo-rollouts
+  target:
+    kind: Namespace
+- path: rollout-patch.yaml
   target:
     kind: Rollout
     name: argo-rollouts-deployment

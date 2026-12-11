@@ -14,7 +14,7 @@ spec:
           - image: localhost/oha-loadtest:latest
             name: oha-loadtest
             args:
-              - "http://canary-argo-rollouts-deployment-http.app-argo-rollouts.svc.cluster.local:5001/predict"
+              - "http://canary-argo-rollouts-deployment-http.canary-app-argo-rollouts.svc.cluster.local:5001/predict"
               - "-m"
               - "POST"
               - "-H"

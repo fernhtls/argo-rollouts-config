@@ -1,0 +1,35 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: bluegreen-app-argo-rollouts
+namePrefix: bluegreen-
+images:
+- name: app-argo-rollouts
+  newName: localhost/app-argo-rollouts
+  newTag: v2.0.0
+resources:
+- ../../app-argo-rollouts.yaml
+- ./bluegreen-service-preview.yaml
+- ./bluegreen-loadtest-preview-svc.yaml
+patches:
+- patch: |-
+    - op: replace
+      path: /metadata/name
+      value: bluegreen-app-argo-rollouts
+  target:
+    kind: Namespace
+- path: rollout-patch.yaml
+  target:
+    kind: Rollout
+    name: argo-rollouts-deployment
+- path: cronjob-patch.yaml
+  target:
+    kind: CronJob
+    name: oha-loadtest
+- path: analysis-latency-patch.yaml
+  target:
+    kind: AnalysisTemplate
+    name: latency
+- path: analysis-errors-patch.yaml
+  target:
+    kind: AnalysisTemplate
+    name: errors-new-rollout

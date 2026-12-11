@@ -54,7 +54,6 @@ metadata:
   labels:
     app: argo-rollouts-deployment
   name: argo-rollouts-deployment
-  namespace: app-argo-rollouts
 spec:
   replicas: 4
   selector:
