@@ -46,13 +46,13 @@ type Metadata struct {
 // PredictRequest : struct for our request
 type PredictRequest struct {
 	Metadata Metadata  `json:"metadata" validate:"required"`
-	Inputs   []float64 `json:"inputs" validate:"required"`
+	Inputs   []float64 `json:"inputs" validate:"required,max=5"`
 }
 
 // PredictResponse : struct for the reponse
 type PredictResponse struct {
 	Metadata Metadata  `json:"metadata" validate:"required"`
-	Results  []float64 `json:"results" validate:"required"`
+	Results  []float64 `json:"results" validate:"required,max=5"`
 }
 
 // vars for our metrics / counter and duration
@@ -111,6 +111,7 @@ func predict(w http.ResponseWriter, req *http.Request) {
 	validate := validator.New()
 	if err := validate.Struct(pr); err != nil {
 		http.Error(w, fmt.Sprintf("invalid request body: %s", err), http.StatusBadRequest)
+		return
 	}
 	defer req.Body.Close()
 	log.Printf("got request as : %v\n", pr)
