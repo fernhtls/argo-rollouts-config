@@ -122,7 +122,7 @@ func predict(w http.ResponseWriter, req *http.Request) {
 		// TODO: v2.0.1 - Ucomment to set our version v2.0.1 and comment the line above
 		// results[i] = v * float64(2)
 	}
-	// TODO: v2.0.0 - adding the sleep here for requests to take longer
+	//v2.0.0 - adding the sleep here for requests to take longer
 	// time.Sleep(time.Second*time.Duration(rand.Intn(2)))
 	prs := PredictResponse{
 		Metadata: pr.Metadata,
