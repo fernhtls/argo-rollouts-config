@@ -866,7 +866,7 @@ So now we will try to rollout a patch that fixed version `v2.0.0`, with version 
 Let's do the same process by editing the image again and deploying again our rollout:
 
 ```bash
-can ./k8s-deployments/overlays/canary
+cd ./k8s-deployments/overlays/canary
 kustomize edit set image app-argo-rollouts=localhost/app-argo-rollouts:v2.0.1
 ```
 
@@ -1021,4 +1021,711 @@ kustomize build --load-restrictor LoadRestrictionsNone overlays/canary | k delet
 
 # Blue-Green
 
-`TODO`
+How does `argo-rollouts` work for `blue-green` setups: 
+
+```mermaid
+graph LR
+    subgraph k8s
+    direction LR
+    oha-loadtest
+    oha-loadtest-preview
+        subgraph blue-green
+        direction LR
+        active-service
+        preview-service
+            subgraph rollout
+            direction LR
+            active-rollout
+            preview-rollout
+            end
+        end
+    end
+    oha-loadtest --> active-service
+    oha-loadtest-preview --> preview-service
+    active-service --> active-rollout
+    preview-service --> preview-rollout 
+```
+
+* New Rollouts are called `preview`.
+* You create a `preview` service, that will be used by `argo-rollouts` to point to the new rollout.
+    * Both services are the same mainly, but `argo-rollouts` will be controlling it's `annotation` and `selector`.
+* Rollout `stable` / `active` remains as initially configured.
+* You can choose between `manual` and `auto` promotion.
+    * `argo-rollouts` will be patching the `selector` in the services: `rollouts-pod-template-hash` changes for the `preview` and `stable`.
+    * It includes an annotation to the service as well: `argo-rollouts.argoproj.io/managed-by-rollouts: bluegreen-argo-rollouts-deployment`.
+    * If `preview` is promoted to `stable` it switches the `active-service` to the new `hash` for the rollout.
+* You can still use the same `canary` `AnalysisTemplate`, but they have to be a `finite` analysis, so we have include `count` and `failureLimit`.
+    * There's a `pre-analysis` that runs before service switch described above, and a `post-analysis`.
+    * If the `pre-analysis` or `post-analysis` fail, there's no promotion from `preview` to `active`.
+* To generate traffic for the `preview` rollout, I'm deploying an extra `oha-loadtest-preview` CronJob`, check the file [bluegree-loadtest-preview-svc.yaml](./k8s-deployments/overlays/blue-green/bluegreen-loadtest-preview-svc.yaml).
+
+
+Let me describe file by file all the patches taking place for the `blue-green` rollout:
+
+| File | Description |
+| ------------- | -------------- |
+| [analysis-error-patch.yaml](./k8s-deployments/overlays/blue-green/analysis-error-patch.yaml) | Patches the original `AnalysisTemplate` `errors-new-rollout`. It's not changing the metrics  or prometheus query, but mainly chaning the `count` and `failureLimit` for making it a `finite` analysis. | 
+| [analysis-latency-patch.yaml](./k8s-deployments/overlays/blue-green/analysis-latency-patch.yaml) | Patches the original `AnalysisTemplate` `latency`. It's not changing the metrics  or prometheus query, but mainly chaning the `count` and `failureLimit` for making it a `finite` analysis. | 
+| [bluegreen-loadtest-preview-svc.yaml](./k8s-deployments/overlays/blue-green/bluegreen-loadtest-preview-svc.yaml) | Creates a new `CronJob` `oha-loadtest-preview` for the `preview` rollouts. Will be generating traffic to the `preview` rollout, as it points to the `preview` service. |
+| [bluegreen-service-preview.yaml](./k8s-deployments/overlays/blue-green/bluegreen-service-preview.yaml) | Creates a new `Service` for the preview rollout. Similar to the original service, but `argo-rollouts` will be patching the `selector` to point it out to new rollouts hashes. |
+
+The remaining files are similar to the `canary` overlays, but of course with patches for the `blue-green` rollout.
+
+## Blue-Green tests 
+
+### First revision
+
+Let's start deploying our first version of the rollout. I'll be using the same images as in the `canary` deployments.
+
+As done before with `kubeconform` we can as well validate all objects for the canary deployments before the deployment:
+
+```bash
+kustomize build --load-restrictor LoadRestrictionsNone ./overlays/blue-green | kubeconform \
+  -schema-location default \
+  -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+  -strict -summary
+```
+
+```bash
+Summary: 10 resources found parsing stdin - Valid: 10, Invalid: 0, Errors: 0, Skipped: 0
+```
+
+We have 2 extra objects compared to `canary`, and those are the `CronJob` and `Service` for the `preview` rollout deployment.
+
+So version `v1.0.0` is the first rollout:
+
+```bash
+kustomize build --load-restrictor LoadRestrictionsNone overlays/blue-green | kubectl apply -f -
+```
+
+Let's check our rollout with the command line and then with the dashboard:
+
+```bash
+kubectl get rollout bluegreen-argo-rollouts-deployment
+```
+
+```bash
+NAME                                 DESIRED   CURRENT   UP-TO-DATE   AVAILABLE   AGE
+bluegreen-argo-rollouts-deployment   2         2         2            2           5m4s
+```
+
+```bash
+kubectl describe rollout bluegreen-argo-rollouts-deployment
+```
+
+```bash
+Name:         bluegreen-argo-rollouts-deployment
+Namespace:    bluegreen-app-argo-rollouts
+Labels:       app=argo-rollouts-deployment
+Annotations:  rollout.argoproj.io/revision: 1
+API Version:  argoproj.io/v1alpha1
+Kind:         Rollout
+Metadata:
+  Creation Timestamp:  2026-12-15T09:16:04Z
+  Generation:          2
+  Resource Version:    7722531
+  UID:                 93744fa9-b1d9-4890-b282-8238d8e7d7d3
+Spec:
+  Replicas:  2
+  Selector:
+    Match Labels:
+      App:  argo-rollouts-deployment
+  Strategy:
+    Blue Green:
+      Active Service:          bluegreen-argo-rollouts-deployment-http
+      Auto Promotion Enabled:  true
+      Post Promotion Analysis:
+        Args:
+          Name:   app-name
+          Value:  argo-rollouts-deployment
+          Name:   predict-endpoint
+          Value:  predict
+          Name:   canary-hash
+          Value From:
+            Pod Template Hash Value:  Latest
+        Templates:
+          Template Name:  bluegreen-latency
+          Template Name:  bluegreen-errors-new-rollout
+      Pre Promotion Analysis:
+        Args:
+          Name:   app-name
+          Value:  argo-rollouts-deployment
+          Name:   predict-endpoint
+          Value:  predict
+          Name:   canary-hash
+          Value From:
+            Pod Template Hash Value:  Latest
+        Templates:
+          Template Name:         bluegreen-latency
+          Template Name:         bluegreen-errors-new-rollout
+      Preview Service:           bluegreen-argo-rollouts-deployment-http-preview
+      Scale Down Delay Seconds:  30
+  Template:
+    Metadata:
+      Annotations:
+        prometheus.io/path:    /metrics
+        prometheus.io/port:    5001
+        prometheus.io/scrape:  true
+      Labels:
+        App:  argo-rollouts-deployment
+    Spec:
+      Containers:
+        Env:
+          Name:  POD_TEMPLATE_HASH
+          Value From:
+            Field Ref:
+              Field Path:  metadata.labels['rollouts-pod-template-hash']
+        Image:             localhost/app-argo-rollouts:v1.0.0
+        Name:              app-argo-rollouts
+        Ports:
+          Container Port:  5001
+          Name:            http
+          Protocol:        TCP
+        Resources:
+          Limits:
+            Cpu:     2
+            Memory:  3G
+          Requests:
+            Cpu:     1
+            Memory:  1G
+Status:
+  Hpa Replicas:        2
+  Available Replicas:  2
+  Blue Green:
+    Active Selector:   796658bbd7
+    Preview Selector:  796658bbd7
+  Canary:
+  Conditions:
+    Last Transition Time:  2026-12-15T09:16:04Z
+    Last Update Time:      2026-12-15T09:16:04Z
+    Message:               RolloutCompleted
+    Reason:                RolloutCompleted
+    Status:                True
+    Type:                  Completed
+    Last Transition Time:  2026-12-15T09:16:05Z
+    Last Update Time:      2026-12-15T09:16:05Z
+    Message:               Rollout is healthy
+    Reason:                RolloutHealthy
+    Status:                True
+    Type:                  Healthy
+    Last Transition Time:  2026-12-15T09:16:04Z
+    Last Update Time:      2026-12-15T09:16:05Z
+    Message:               ReplicaSet "bluegreen-argo-rollouts-deployment-796658bbd7" has successfully progressed.
+    Reason:                NewReplicaSetAvailable
+    Status:                True
+    Type:                  Progressing
+    Last Transition Time:  2026-12-15T09:16:05Z
+    Last Update Time:      2026-12-15T09:16:05Z
+    Message:               Rollout has minimum availability
+    Reason:                AvailableReason
+    Status:                True
+    Type:                  Available
+  Current Pod Hash:        796658bbd7
+  Observed Generation:     2
+  Phase:                   Healthy
+  Ready Replicas:          2
+  Replicas:                2
+  Selector:                app=argo-rollouts-deployment,rollouts-pod-template-hash=796658bbd7
+  Stable Rs:               796658bbd7
+  Updated Replicas:        2
+Events:
+  Type    Reason                  Age   From                 Message
+  ----    ------                  ----  ----                 -------
+  Normal  RolloutAddedToInformer  12m   rollouts-controller  Rollout resource added to informer: bluegreen-app-argo-rollouts/bluegreen-argo-rollouts-deployment
+  Normal  RolloutUpdated          12m   rollouts-controller  Rollout updated to revision 1
+  Normal  NewReplicaSetCreated    12m   rollouts-controller  Created ReplicaSet bluegreen-argo-rollouts-deployment-796658bbd7 (revision 1)
+  Normal  SwitchService           12m   rollouts-controller  Switched selector for service 'bluegreen-argo-rollouts-deployment-http-preview' from '' to '796658bbd7'
+  Normal  ScalingReplicaSet       12m   rollouts-controller  Scaled up ReplicaSet bluegreen-argo-rollouts-deployment-796658bbd7 (revision 1) from 0 to 2
+  Normal  RolloutCompleted        12m   rollouts-controller  Rollout completed update to revision 1 (796658bbd7): Initial deploy
+  Normal  SwitchService           12m   rollouts-controller  Switched selector for service 'bluegreen-argo-rollouts-deployment-http' from '' to '796658bbd7'
+```
+
+```bash
+kubectl argo rollouts get rollout bluegreen-argo-rollouts-deployment
+```
+
+```bash
+Name:            bluegreen-argo-rollouts-deployment
+Namespace:       bluegreen-app-argo-rollouts
+Status:          Healthy
+Strategy:        BlueGreen
+Images:          localhost/app-argo-rollouts:v1.0.0 (stable, active)
+Replicas:
+  Desired:       2
+  Current:       2
+  Updated:       2
+  Ready:         2
+  Available:     2
+
+NAME                                                            KIND        STATUS     AGE  INFO
+⟳ bluegreen-argo-rollouts-deployment                            Rollout     Healthy    14m  
+└──# revision:1                                                                             
+   └──⧉ bluegreen-argo-rollouts-deployment-796658bbd7           ReplicaSet  Healthy    14m  stable,active
+      ├──□ bluegreen-argo-rollouts-deployment-796658bbd7-9g5lt  Pod         Running    14m  ready:1/1
+      └──□ bluegreen-argo-rollouts-deployment-796658bbd7-vzwln  Pod         Running    14m  ready:1/1
+```
+
+And on the dashboard:
+
+![first revision 1](./pictures/bluegreen-first-revision-1.png)
+
+![first revision 1 detail](./pictures/bluegreen-first-revision-1-detail.png)
+
+Let's check as well all objects in the namespace:
+
+```bash
+kubectl get all
+```
+
+```bash
+NAME                                                      READY   STATUS    RESTARTS   AGE
+pod/bluegreen-argo-rollouts-deployment-796658bbd7-9g5lt   1/1     Running   0          22m
+pod/bluegreen-argo-rollouts-deployment-796658bbd7-vzwln   1/1     Running   0          22m
+pod/bluegreen-oha-loadtest-29955458-vjxjx                 1/1     Running   0          20s
+pod/bluegreen-oha-loadtest-preview-29955458-ltf4v         1/1     Running   0          20s
+
+NAME                                                      TYPE        CLUSTER-IP       EXTERNAL-IP   PORT(S)    AGE
+service/bluegreen-argo-rollouts-deployment-http           ClusterIP   10.106.190.145   <none>        5001/TCP   22m
+service/bluegreen-argo-rollouts-deployment-http-preview   ClusterIP   10.101.222.20    <none>        5001/TCP   22m
+
+NAME                                                            DESIRED   CURRENT   READY   AGE
+replicaset.apps/bluegreen-argo-rollouts-deployment-796658bbd7   2         2         2       22m
+
+NAME                                           SCHEDULE      TIMEZONE   SUSPEND   ACTIVE   LAST SCHEDULE   AGE
+cronjob.batch/bluegreen-oha-loadtest           */1 * * * *   <none>     False     1        20s             22m
+cronjob.batch/bluegreen-oha-loadtest-preview   */1 * * * *   <none>     False     1        20s             22m
+
+NAME                                                STATUS    COMPLETIONS   DURATION   AGE
+job.batch/bluegreen-oha-loadtest-29955458           Running   0/1           20s        20s
+job.batch/bluegreen-oha-loadtest-preview-29955458   Running   0/1           20s        20s
+```
+
+Let me check the metrics to check if the `load-test` is running properly: 
+
+![Check metrics](./pictures/bluegreen-sample-metrics.png)
+
+Let's check the description of both `Services` as well:
+
+```bash
+Name:                     bluegreen-argo-rollouts-deployment-http
+Namespace:                bluegreen-app-argo-rollouts
+Labels:                   app=argo-rollouts-deployment-http
+Annotations:              argo-rollouts.argoproj.io/managed-by-rollouts: bluegreen-argo-rollouts-deployment
+Selector:                 app=argo-rollouts-deployment,rollouts-pod-template-hash=796658bbd7
+Type:                     ClusterIP
+IP Family Policy:         SingleStack
+IP Families:              IPv4
+IP:                       10.106.190.145
+IPs:                      10.106.190.145
+Port:                     http  5001/TCP
+TargetPort:               http/TCP
+Endpoints:                10.244.120.83:5001,10.244.120.97:5001
+Session Affinity:         None
+Internal Traffic Policy:  Cluster
+Events:                   <none>
+
+
+Name:                     bluegreen-argo-rollouts-deployment-http-preview
+Namespace:                bluegreen-app-argo-rollouts
+Labels:                   app=argo-rollouts-deployment-http-preview
+Annotations:              argo-rollouts.argoproj.io/managed-by-rollouts: bluegreen-argo-rollouts-deployment
+Selector:                 app=argo-rollouts-deployment,rollouts-pod-template-hash=796658bbd7
+Type:                     ClusterIP
+IP Family Policy:         SingleStack
+IP Families:              IPv4
+IP:                       10.101.222.20
+IPs:                      10.101.222.20
+Port:                     http  5001/TCP
+TargetPort:               http/TCP
+Endpoints:                10.244.120.83:5001,10.244.120.97:5001
+Session Affinity:         None
+Internal Traffic Policy:  Cluster
+Events:                   <none>
+```
+
+We can see that both services are pointing to the current rollout `hash`, and both have an annotation:
+
+```text
+Annotations:              argo-rollouts.argoproj.io/managed-by-rollouts: bluegreen-argo-rollouts-deployment
+Selector:                 app=argo-rollouts-deployment,rollouts-pod-template-hash=796658bbd7
+```
+
+So right now even our `oha-loadtest-preview` is making requests to the `stable` rollout.
+
+### Second Revision / New Rollout
+
+Let's now push for a new rollout version / revision.
+
+Let's change the image and check how it will progress.
+
+Changing the image:
+
+```bash
+cd k8s-deployments/overlays/blue-green 
+kustomize edit set image app-argo-rollouts=localhost/app-argo-rollouts:v2.0.0
+```
+
+Let's check the image in the [kustomizaton.yaml blue-green file](./k8s-deployments/overlays/blue-green/kustomization.yaml):
+
+```yaml
+images:
+- name: app-argo-rollouts
+  newName: localhost/app-argo-rollouts
+  newTag: v2.0.0
+```
+
+And let's validate what `kustomize` generates:
+
+```bash
+kustomize build --load-restrictor LoadRestrictionsNone ./overlays/blue-green | kubeconform \
+  -schema-location default \
+  -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+  -strict -summary
+```
+
+Let's deploye the new rollout:
+
+```bash
+kustomize build --load-restrictor LoadRestrictionsNone overlays/blue-green | kubectl apply -f -
+```
+
+```bash
+kubectl argo rollouts get rollout bluegreen-argo-rollouts-deployment
+```
+
+```bash
+Name:            bluegreen-argo-rollouts-deployment
+Namespace:       bluegreen-app-argo-rollouts
+Status:          Progressing
+Message:         active service cutover pending
+Strategy:        BlueGreen
+Images:          localhost/app-argo-rollouts:v1.0.0 (stable, active)
+                 localhost/app-argo-rollouts:v2.0.0 (previewm)
+Replicas:
+  Desired:       2
+  Current:       4
+  Updated:       2
+  Ready:         2
+  Available:     2
+
+NAME                                                            KIND         STATUS         AGE    INFO
+⟳ bluegreen-argo-rollouts-deployment                            Rollout      [94m◌[0m Progressing  48m    
+├──# revision:2                                                                                    
+│  ├──⧉ [94mbluegreen-argo-rollouts-deployment-7fbf7c56d4[0m           ReplicaSet   [32m✔[0m Healthy      6m48s  [94mpreview[0m
+│  │  ├──□ bluegreen-argo-rollouts-deployment-7fbf7c56d4-2p5xx  Pod          [32m✔[0m Running      6m48s  ready:1/1
+│  │  └──□ bluegreen-argo-rollouts-deployment-7fbf7c56d4-s242d  Pod          [32m✔[0m Running      6m48s  ready:1/1
+│  └──α [94mbluegreen-argo-rollouts-deployment-7fbf7c56d4-2-pre[0m     AnalysisRun  [94m◌[0m Running      6m47s  [32m✔[0m 1,[31m✖[0m 1
+└──# revision:1                                                                                    
+   └──⧉ [32m[32mbluegreen-argo-rollouts-deployment-796658bbd7[0m[0m           ReplicaSet   [32m✔[0m Healthy      48m    [32mstable[0m,[32mactive[0m
+      ├──□ bluegreen-argo-rollouts-deployment-796658bbd7-9g5lt  Pod          [32m✔[0m Running      48m    ready:1/1
+      └──□ bluegreen-argo-rollouts-deployment-796658bbd7-vzwln  Pod          [32m✔[0m Running      48m    ready:1/1
+```
+
+We can see the new `preview` rollout, let's check the dashboard as well:
+
+![]()
+
+We can see the `preview` rollout.
+
+We can see that the `pre-analysis` is running, so this is before switching the `stable` `Service`.
+
+Let's check the `Services` for the annotation and selector again:
+
+```bash
+kubectl describe svc | egrep -i -A 2 "annotations|selector"
+```
+
+```bash
+Annotations:              argo-rollouts.argoproj.io/managed-by-rollouts: bluegreen-argo-rollouts-deployment
+Selector:                 app=argo-rollouts-deployment,rollouts-pod-template-hash=796658bbd7
+Type:                     ClusterIP
+IP Family Policy:         SingleStack
+--
+Annotations:              argo-rollouts.argoproj.io/managed-by-rollouts: bluegreen-argo-rollouts-deployment
+Selector:                 app=argo-rollouts-deployment,rollouts-pod-template-hash=7fbf7c56d4
+Type:                     ClusterIP
+IP Family Policy:         SingleStack
+```
+
+The `preview` rollout hash is `7fbf7c56d4`, so the second Service here in the list is the one for the `preview`.
+
+Let's check the details of the analysis now on the dashboard:
+
+![New Rollout](./pictures/rollout-second-revision.png)
+
+We can see that the runs are not anymore attending the `SLO` of most requests under `0.5s`, just as on the `canary` tests.
+
+![Check Analysis](./pictures/check-analysis-second-revision.png)
+
+![Analysis Done with only errors](./pictures/full-analysis-second-revision.png)
+
+So this rollout will be rolled-back, and it won't reach the `post-analysis` tests.
+
+We can see that it failed, and now it's undeploying our new rollout, but on strategy we have a `30s` delay to undeploy it.
+
+![Undeploying](./pictures/undeploying-second-revision.png)
+
+And after some time we can see now that the rollout has no pods:
+
+![No pods](./pictures/no-pods-second-revision.png)
+
+Let's check again the annotations and selector for the services:
+
+```bash
+Annotations:              argo-rollouts.argoproj.io/managed-by-rollouts: bluegreen-argo-rollouts-deployment
+Selector:                 app=argo-rollouts-deployment,rollouts-pod-template-hash=796658bbd7
+Type:                     ClusterIP
+IP Family Policy:         SingleStack
+--
+Annotations:              argo-rollouts.argoproj.io/managed-by-rollouts: bluegreen-argo-rollouts-deployment
+Selector:                 app=argo-rollouts-deployment,rollouts-pod-template-hash=7fbf7c56d4
+Type:                     ClusterIP
+IP Family Policy:         SingleStack
+```
+It's still with the same selectors as before, so it's not switching / changing the services.
+
+### Third Revision / New stable rollout
+
+Now let's change the image again, and this time our analysis will pass as the `SLO` will be below `0.5s` for all requests.
+
+Changing the image:
+
+```bash
+cd .k8s-deployments/overlays/blue-green
+kustomize edit set image app-argo-rollouts=localhost/app-argo-rollouts:v2.0.1
+```
+
+Let's check if all generate is still valid again with `kubeconform`:
+
+```bash
+kustomize build --load-restrictor LoadRestrictionsNone ./overlays/blue-green | kubeconform \
+  -schema-location default \
+  -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+  -strict -summary
+```
+
+```bash
+Summary: 10 resources found parsing stdin - Valid: 10, Invalid: 0, Errors: 0, Skipped: 0
+```
+
+All valid, so let's push for our deployment:
+
+```bash
+kustomize build --load-restrictor LoadRestrictionsNone overlays/blue-green | kubectl apply -f -`
+```
+
+Let's describe our new rollout:
+
+```bash
+kubectl argo rollouts get rollout bluegreen-argo-rollouts-deployment
+```
+
+```bash
+Name:            bluegreen-argo-rollouts-deployment
+Namespace:       bluegreen-app-argo-rollouts
+Status:          ◌ Progressing
+Message:         active service cutover pending
+Strategy:        BlueGreen
+Images:          localhost/app-argo-rollouts:v1.0.0 (stable, active)
+                 localhost/app-argo-rollouts:v2.0.1 (preview)
+Replicas:
+  Desired:       2
+  Current:       4
+  Updated:       2
+  Ready:         2
+  Available:     2
+
+NAME                                                            KIND         STATUS         AGE    INFO
+⟳ bluegreen-argo-rollouts-deployment                            Rollout      ◌ Progressing  78m
+├──# revision:3
+│  ├──⧉ bluegreen-argo-rollouts-deployment-6dfb49d477           ReplicaSet   ✔ Healthy      6m12s  preview
+│  │  ├──□ bluegreen-argo-rollouts-deployment-6dfb49d477-4rc2j  Pod          ✔ Running      6m12s  ready:1/1
+│  │  └──□ bluegreen-argo-rollouts-deployment-6dfb49d477-kbvsn  Pod          ✔ Running      6m12s  ready:1/1
+│  └──α bluegreen-argo-rollouts-deployment-6dfb49d477-3-pre     AnalysisRun  ◌ Running      6m11s
+├──# revision:2
+│  ├──⧉ bluegreen-argo-rollouts-deployment-7fbf7c56d4           ReplicaSet   • ScaledDown   36m    delay:passed
+│  └──α bluegreen-argo-rollouts-deployment-7fbf7c56d4-2-pre     AnalysisRun  ✖ Failed       36m    ✔ 9,✖ 9
+└──# revision:1
+   └──⧉ bluegreen-argo-rollouts-deployment-796658bbd7           ReplicaSet   ✔ Healthy      78m    stable,active
+      ├──□ bluegreen-argo-rollouts-deployment-796658bbd7-9g5lt  Pod          ✔ Running      78m    ready:1/1
+      └──□ bluegreen-argo-rollouts-deployment-796658bbd7-vzwln  Pod          ✔ Running      78m    ready:1/1
+```
+
+And we have our new revision / rollout 3 in progress.
+
+Let's check the service annotation / selector again:
+
+```bash
+kubectl describe svc | egrep -i -A 2 "annotations|selector"
+```
+
+```bash
+Annotations:              argo-rollouts.argoproj.io/managed-by-rollouts: bluegreen-argo-rollouts-deployment
+Selector:                 app=argo-rollouts-deployment,rollouts-pod-template-hash=796658bbd7
+Type:                     ClusterIP
+IP Family Policy:         SingleStack
+--
+Annotations:              argo-rollouts.argoproj.io/managed-by-rollouts: bluegreen-argo-rollouts-deployment
+Selector:                 app=argo-rollouts-deployment,rollouts-pod-template-hash=6dfb49d477
+Type:                     ClusterIP
+IP Family Policy:         SingleStack
+```
+
+And we see on the second service, `preview`, the new hash `6dfb49d477`.
+
+Let's check the dashboard:
+
+![Revision 3 beginning deployment](./pictures/bluegreen-dashboard-initial-third-revision.png)
+
+Let's wait a little for the analysis to start running and gathering new metrics.
+
+And we can see that this revision is now running under `0.5s`, so running in accordance to the `SLO`:
+
+![Revision 3 check pre-analysis](./pictures/bluegreen-check-pre-analysis-third-revision.png)
+
+Let's wait for it to progress fully and check when it's completed, but the previous revision will be the one undeployed now.
+
+This time we will see the `post-analysis` running as well, so let's check the services right after it starts running.
+
+```bash
+kubectl describe svc | egrep -i -A 2 "annotations|selector"
+```
+
+```bash
+Annotations:              argo-rollouts.argoproj.io/managed-by-rollouts: bluegreen-argo-rollouts-deployment
+Selector:                 app=argo-rollouts-deployment,rollouts-pod-template-hash=6dfb49d477
+Type:                     ClusterIP
+IP Family Policy:         SingleStack
+--
+Annotations:              argo-rollouts.argoproj.io/managed-by-rollouts: bluegreen-argo-rollouts-deployment
+Selector:                 app=argo-rollouts-deployment,rollouts-pod-template-hash=6dfb49d477
+Type:                     ClusterIP
+IP Family Policy:         SingleStack
+```
+
+And we can see now that the hash used on both services is from the new revision (`6dfb49d477`).
+
+We can see that the `post-analysis` has started:
+
+![Revision 3 post analysis](./pictures/bluegreen-post-analysis-third-revision.png)
+
+Let's check on the command line our rollout too:
+
+```bash
+kubectl argo rollouts get rollout bluegreen-argo-rollouts-deployment
+```
+
+```bash
+Name:            bluegreen-argo-rollouts-deployment
+Namespace:       bluegreen-app-argo-rollouts
+Status:          ◌ Progressing
+Message:         waiting for analysis to complete
+Strategy:        BlueGreen
+Images:          localhost/app-argo-rollouts:v1.0.0 (stable)
+                 localhost/app-argo-rollouts:v2.0.1 (active)
+Replicas:
+  Desired:       2
+  Current:       4
+  Updated:       2
+  Ready:         2
+  Available:     2
+
+NAME                                                            KIND         STATUS         AGE   INFO
+⟳ bluegreen-argo-rollouts-deployment                            Rollout      ◌ Progressing  90m
+├──# revision:3
+│  ├──⧉ bluegreen-argo-rollouts-deployment-6dfb49d477           ReplicaSet   ✔ Healthy      18m   active
+│  │  ├──□ bluegreen-argo-rollouts-deployment-6dfb49d477-4rc2j  Pod          ✔ Running      18m   ready:1/1
+│  │  └──□ bluegreen-argo-rollouts-deployment-6dfb49d477-kbvsn  Pod          ✔ Running      18m   ready:1/1
+│  ├──α bluegreen-argo-rollouts-deployment-6dfb49d477-3-pre     AnalysisRun  ✔ Successful   18m   ✔ 19,✖ 1
+│  └──α bluegreen-argo-rollouts-deployment-6dfb49d477-3-post    AnalysisRun  ◌ Running      8m3s  ✔ 4
+├──# revision:2
+│  ├──⧉ bluegreen-argo-rollouts-deployment-7fbf7c56d4           ReplicaSet   • ScaledDown   48m   delay:passed
+│  └──α bluegreen-argo-rollouts-deployment-7fbf7c56d4-2-pre     AnalysisRun  ✖ Failed       48m   ✔ 9,✖ 9
+└──# revision:1
+   └──⧉ bluegreen-argo-rollouts-deployment-796658bbd7           ReplicaSet   ✔ Healthy      90m   stable
+      ├──□ bluegreen-argo-rollouts-deployment-796658bbd7-9g5lt  Pod          ✔ Running      90m   ready:1/1
+      └──□ bluegreen-argo-rollouts-deployment-796658bbd7-vzwln  Pod          ✔ Running      90m   ready:1/1
+```
+
+We cann that the pre-analysis passed, so it has started the `post-analysis`.
+
+Let's wait for it's conclusion now, but we cann see that the new revision is the one now tagged as `active`, and the revision 1 is the `stable` one.
+
+And after the `post-analysis` we can see now that the new revision is the `active` and `stable` one.
+
+![Revision 3 post analysis done](./pictures/bluegreen-post-analysis-third-revision-done.png)
+
+![Revision 3 done with success](./pictures/bluegreen-done-third-revision.png)
+
+```bash
+kubectl argo rollouts get rollout bluegreen-argo-rollouts-deployment
+```
+
+```
+Name:            bluegreen-argo-rollouts-deployment
+Namespace:       bluegreen-app-argo-rollouts
+Status:          ✔ Healthy
+Strategy:        BlueGreen
+Images:          localhost/app-argo-rollouts:v2.0.1 (stable, active)
+Replicas:
+  Desired:       2
+  Current:       2
+  Updated:       2
+  Ready:         2
+  Available:     2
+
+NAME                                                            KIND         STATUS        AGE   INFO
+⟳ bluegreen-argo-rollouts-deployment                            Rollout      ✔ Healthy     106m
+├──# revision:3
+│  ├──⧉ bluegreen-argo-rollouts-deployment-6dfb49d477           ReplicaSet   ✔ Healthy     33m   stable,active
+│  │  ├──□ bluegreen-argo-rollouts-deployment-6dfb49d477-4rc2j  Pod          ✔ Running     33m   ready:1/1
+│  │  └──□ bluegreen-argo-rollouts-deployment-6dfb49d477-kbvsn  Pod          ✔ Running     33m   ready:1/1
+│  ├──α bluegreen-argo-rollouts-deployment-6dfb49d477-3-pre     AnalysisRun  ✔ Successful  33m   ✔ 19,✖ 1
+│  └──α bluegreen-argo-rollouts-deployment-6dfb49d477-3-post    AnalysisRun  ✔ Successful  23m   ✔ 20
+├──# revision:2
+│  ├──⧉ bluegreen-argo-rollouts-deployment-7fbf7c56d4           ReplicaSet   • ScaledDown  64m   delay:passed
+│  └──α bluegreen-argo-rollouts-deployment-7fbf7c56d4-2-pre     AnalysisRun  ✖ Failed      64m   ✔ 9,✖ 9
+└──# revision:1
+   └──⧉ bluegreen-argo-rollouts-deployment-796658bbd7           ReplicaSet   • ScaledDown  106m
+```
+
+Cleaning up the resources:
+
+```bash
+kustomize build --load-restrictor LoadRestrictionsNone overlays/blue-green | kubectl delete --force=true -f -
+```
+
+```bash
+Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
+namespace "bluegreen-app-argo-rollouts" force deleted
+service "bluegreen-argo-rollouts-deployment-http" force deleted from bluegreen-app-argo-rollouts namespace
+service "bluegreen-argo-rollouts-deployment-http-preview" force deleted from bluegreen-app-argo-rollouts namespace
+cronjob.batch "bluegreen-oha-loadtest" force deleted from bluegreen-app-argo-rollouts namespace
+cronjob.batch "bluegreen-oha-loadtest-preview" force deleted from bluegreen-app-argo-rollouts namespace
+analysisrun.argoproj.io "bluegreen-run-errors-new-rollout" force deleted from bluegreen-app-argo-rollouts namespace
+analysisrun.argoproj.io "bluegreen-run-latency" force deleted from bluegreen-app-argo-rollouts namespace
+analysistemplate.argoproj.io "bluegreen-errors-new-rollout" force deleted from bluegreen-app-argo-rollouts namespace
+analysistemplate.argoproj.io "bluegreen-latency" force deleted from bluegreen-app-argo-rollouts namespace
+rollout.argoproj.io "bluegreen-argo-rollouts-deployment" force deleted from bluegreen-app-argo-rollouts namespace
+```
+Or just delete the whole namespace:
+
+```bash
+kubectl delete ns bluegreen-app-argo-rollouts --force=true
+```
+
+### Considerations
+
+* Both `CronJob` resources are at some phases pointing to the same revision, generating extra traffic, if in your situation you need to disable one, patch it and flag `suspended` as `true`, or remove the job. (**Ps: No need to do it for this exercise, as the extra oha won't be generating too much workload anyway, so TPS is still under control.**):
+    * `kubectl patch cronjob <cronjob> -p '{"spec":{"suspend":true}}'`
+    * ```bash
+        kubectl patch cronjob bluegreen-oha-loadtest-preview -p '{"spec":{"suspend":true}}'
+        cronjob.batch/bluegreen-oha-loadtest-preview patched
+      ```
+    * ```bash
+        k get cronjob
+        NAME                             SCHEDULE      TIMEZONE   SUSPEND   ACTIVE   LAST SCHEDULE   AGE
+        bluegreen-oha-loadtest           */1 * * * *   <none>     False     1        29s             113m
+        bluegreen-oha-loadtest-preview   */1 * * * *   <none>     True      0        89s             113m
+      ```
+* I am changing my context to run all commands above to the namespace I'm creating the resources, so you won't see any `-n` argument pushed to kubectl, but add it if needed.
