@@ -1,28 +1,45 @@
 name: Vulnerabllty checks on app image
+
 on:
-  push:
-    branches: [ "main" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [main]
+
+permissions:
+  contents: read
+
 jobs:
-  build:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      scan: ${{ steps.filter.outputs.scan }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            scan:
+              - 'Dockerfile'
+              - 'Dockerfile.*'
+              - 'src/**'
+              - 'app/**'
+              - 'package.json'
+              - 'package-lock.json'
+
+  trivy:
+    needs: changes
+    if: needs.changes.outputs.scan == 'true'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
 
-    - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t local-image:${{ github.sha }} .
 
-    - name: Build the app Docker image
-      run: docker build . -t app-argo-rollouts:latest
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: local-image:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          exit-code: '1'
 
-    - uses: aquasecurity/trivy-action@v0.36.0
-      with:
-        image-ref: app-argo-rollouts:latest
-        format: sarif
-        output: app-trivy-results.sarif
-        severity: HIGH,CRITICAL
-        exit-code: 1
-
-    - uses: github/codeql-action/upload-sarif@v3
-      if: always()
-      with:
-        sarif_file: app-trivy-results.sarif
