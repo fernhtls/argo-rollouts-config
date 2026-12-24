@@ -20,11 +20,7 @@ jobs:
           filters: |
             scan:
               - 'Dockerfile'
-              - 'Dockerfile.*'
-              - 'src/**'
               - 'app/**'
-              - 'package.json'
-              - 'package-lock.json'
 
   trivy:
     needs: changes
