@@ -28,5 +28,7 @@ jobs:
     uses: ./.github/workflows/build-image-and-trivy-scan.yml 
     with:
       image-ref: oha-loadtest:${{ github.sha }}
-      dockerfile-path: oha-loadtest/Dockerfile
+      dockerfile-path: ./oha-loadtest/Dockerfile
+      build-context: ./oha-loadtest
+      
     secrets: inherit
