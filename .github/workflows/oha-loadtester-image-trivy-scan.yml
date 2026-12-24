@@ -28,7 +28,7 @@ jobs:
   trivy:
     needs: changes
     if: needs.changes.outputs.scan == 'true'
-    - uses: ./.github/workflows/build-image-and-trivy-scan.yml 
+    uses: ./.github/workflows/build-image-and-trivy-scan.yml 
       with:
         image-ref: ${{ env.IMAGE_NAME}}:${{ github.sha }}
         dockerfile-path: ./oha-loadtest/Dockerfile

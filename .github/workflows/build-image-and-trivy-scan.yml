@@ -23,7 +23,6 @@ jobs:
     if: needs.changes.outputs.scan == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
 
       - name: Build image
         run: docker build -t ${{ inputs.image-ref }} -f ${{ inputs.dockerfile-path }} 
@@ -34,4 +33,3 @@ jobs:
           image-ref: ${{ inputs.image-ref }}
           severity: ${{ inputs.severity }} 
           exit-code: '${{ inputs.exit-code }}'
-
