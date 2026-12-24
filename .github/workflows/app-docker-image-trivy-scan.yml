@@ -30,5 +30,5 @@ jobs:
     if: needs.changes.outputs.scan == 'true'
     uses: ./.github/workflows/build-image-and-trivy-scan.yml
     with:
-      image-ref: ${{ vars.IMAGE_NAME }}:${{ github.sha }}
+      image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
     secrets: inherit
