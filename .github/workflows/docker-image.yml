@@ -1,0 +1,28 @@
+name: Vulnerabllty checks on app image
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+
+    - uses: actions/checkout@v4
+
+    - name: Build the app Docker image
+      run: docker build . -t app-argo-rollouts:latest
+
+    - uses: aquasecurity/trivy-action@0.30.0
+      with:
+        image-ref: app-argo-rollouts:latest
+        format: sarif
+        output: app-trivy-results.sarif
+        severity: HIGH,CRITICAL
+        exit-code: 1
+
+    - uses: github/codeql-action/upload-sarif@v3
+      if: always()
+      with:
+        sarif_file: app-trivy-results.sarif
