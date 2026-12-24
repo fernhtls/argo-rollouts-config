@@ -1,0 +1,37 @@
+name: Vulnerabllty checks on oha-loadtest image
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_NAME: "oha-loadtest"
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      scan: ${{ steps.filter.outputs.scan }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            scan:
+              - './oha-loadtest/Dockerfile'
+              - './oha-loadtest/requests.ndjson'
+
+  trivy:
+    needs: changes
+    if: needs.changes.outputs.scan == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/workflows/build-image-and-trivy-scan.yml 
+        with:
+          image-ref: ${{ env.IMAGE_NAME}}:${{ github.sha }}
+          dockerfile-path: ./oha-loadtest/Dockerfile
+

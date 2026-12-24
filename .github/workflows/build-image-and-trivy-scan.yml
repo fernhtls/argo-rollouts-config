@@ -1,0 +1,37 @@
+on:
+  workflow_call:
+    inputs:
+      image-ref:
+        type: string
+        required: true
+      dockerfile-path:
+        type: string
+        required: false 
+        default: "Dockerfile"
+      severity:
+        type: string
+        required: false
+        default: "CRITICAL,HIGH"
+      exit-code:
+        type: number
+        required: false
+        default: 1
+
+jobs:
+  trivy:
+    needs: changes
+    if: needs.changes.outputs.scan == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t ${{ inputs.image-ref }}:${{ github.sha }} -f ${{ inputs.dockerfile-path }} 
+
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ inputs.image-ref }}:${{ github.sha }}
+          severity: ${{ inputs.severity }} 
+          exit-code: '${{ inputs.exit-code }}'
+
