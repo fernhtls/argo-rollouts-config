@@ -7,9 +7,6 @@ on:
 permissions:
   contents: read
 
-env:
-  IMAGE_NAME: "oha-loadtest"
-
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -30,6 +27,8 @@ jobs:
     if: needs.changes.outputs.scan == 'true'
     uses: ./.github/workflows/build-image-and-trivy-scan.yml 
     with:
-      image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+      image-ref: oha-loadtest:${{ github.sha }}
       dockerfile-path: ./oha-loadtest/Dockerfile
+      build-context: ./oha-loadtest
+      
     secrets: inherit

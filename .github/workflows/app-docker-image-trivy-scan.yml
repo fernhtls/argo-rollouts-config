@@ -4,9 +4,6 @@ on:
   pull_request:
     branches: [main]
 
-env:
-  IMAGE_NAME: "app-argo-rollouts"
-
 permissions:
   contents: read
 
@@ -30,5 +27,5 @@ jobs:
     if: needs.changes.outputs.scan == 'true'
     uses: ./.github/workflows/build-image-and-trivy-scan.yml
     with:
-      image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+      image-ref: app-argorollouts-test:${{ github.sha }}
     secrets: inherit

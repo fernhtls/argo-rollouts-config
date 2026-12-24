@@ -8,6 +8,10 @@ on:
         type: string
         required: false 
         default: "Dockerfile"
+      build-context:
+        type: string
+        required: false
+        default: "."
       severity:
         type: string
         required: false
@@ -24,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build image
-        run: docker build -t ${{ inputs.image-ref }} -f ${{ inputs.dockerfile-path }} 
+        run: docker build -t ${{ inputs.image-ref }} -f ${{ inputs.dockerfile-path }} "${{ inputs.build-context }}" 
 
       - name: Scan image with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
