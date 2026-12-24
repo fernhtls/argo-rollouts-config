@@ -28,10 +28,8 @@ jobs:
   trivy:
     needs: changes
     if: needs.changes.outputs.scan == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: ./.github/workflows/build-image-and-trivy-scan.yml 
-        with:
-          image-ref: ${{ env.IMAGE_NAME}}:${{ github.sha }}
-          dockerfile-path: ./oha-loadtest/Dockerfile
-
+    - uses: ./.github/workflows/build-image-and-trivy-scan.yml 
+      with:
+        image-ref: ${{ env.IMAGE_NAME}}:${{ github.sha }}
+        dockerfile-path: ./oha-loadtest/Dockerfile
+      secrets: inherit
