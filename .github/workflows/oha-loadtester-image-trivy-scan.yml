@@ -30,6 +30,6 @@ jobs:
     if: needs.changes.outputs.scan == 'true'
     uses: ./.github/workflows/build-image-and-trivy-scan.yml 
     with:
-      image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+      image-ref: $IMAGE_NAME:${{ github.sha }}
       dockerfile-path: ./oha-loadtest/Dockerfile
     secrets: inherit
