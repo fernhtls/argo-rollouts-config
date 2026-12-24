@@ -33,3 +33,4 @@ jobs:
           image-ref: ${{ inputs.image-ref }}
           severity: ${{ inputs.severity }} 
           exit-code: '${{ inputs.exit-code }}'
+

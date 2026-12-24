@@ -33,3 +33,4 @@ jobs:
         image-ref: ${{ env.IMAGE_NAME}}:${{ github.sha }}
         dockerfile-path: ./oha-loadtest/Dockerfile
       secrets: inherit
+

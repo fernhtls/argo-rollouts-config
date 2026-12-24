@@ -32,3 +32,4 @@ jobs:
       with:
         image-ref: ${{ env.IMAGE_NAME}}:${{ github.sha }}
       secrets: inherit
+
