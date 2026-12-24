@@ -4,6 +4,9 @@ on:
   pull_request:
     branches: [main]
 
+env:
+  IMAGE_NAME: "app-argo-rollouts"
+
 permissions:
   contents: read
 
@@ -27,15 +30,7 @@ jobs:
     if: needs.changes.outputs.scan == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Build image
-        run: docker build -t local-image:${{ github.sha }} .
-
-      - name: Scan image with Trivy
-        uses: aquasecurity/trivy-action@v0.36.0
+      - uses: ./.github/workflows/build-image-and-trivy-scan.yml 
         with:
-          image-ref: local-image:${{ github.sha }}
-          severity: HIGH,CRITICAL
-          exit-code: '1'
+          image-ref: ${{ env.IMAGE_NAME}}:${{ github.sha }}
 
