@@ -1,6 +1,6 @@
 module app
 
-go 1.27.1
+go 1.27.5
 
 require (
 	github.com/go-playground/validator/v10 v10.30.6
