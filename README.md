@@ -186,7 +186,7 @@ Check their [repo](https://github.com/prometheus-community/helm-charts) in order
 
 ```bash
 kubectl create namaspace prometheus
-helm add prometheus-community https://prometheus-community.github.io/helm-charts
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
 helm -n prometheus install prometheus prometheus-community/prometheus
 ```
 

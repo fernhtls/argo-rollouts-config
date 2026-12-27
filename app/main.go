@@ -113,14 +113,14 @@ func predict(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, fmt.Sprintf("invalid request body: %s", err), http.StatusBadRequest)
 		return
 	}
-	defer req.Body.Close()
+	defer req.Body.Close() //nolint:all
 	log.Printf("got request as : %v\n", pr)
 	w.Header().Set("Content-type", "application/json")
 	results := make([]float64, len(pr.Inputs))
 	for i, v := range pr.Inputs {
-		results[i] = v * float64(rand.Intn(5))
-		// TODO: v2.0.1 - Ucomment to set our version v2.0.1 and comment the line above
+		// TODO: v2.0.1 - Uncomment to set our version v2.0.1 and comment the line above
 		// results[i] = v * float64(2)
+		results[i] = v * float64(rand.Intn(5))
 	}
 	//v2.0.0 - adding the sleep here for requests to take longer
 	// time.Sleep(time.Second*time.Duration(rand.Intn(2)))
